@@ -247,33 +247,33 @@
       <button id="ba-export" onclick="exportBoundary(event)">💾 GeoJSON</button>
     </div>
     <div id="legend">
-      <div style="font-weight:700; margin-bottom:4px; color:#fff;">침하속도 (mm/yr)</div>
-      <div class="leg-row"><div class="leg-box" style="background:#4caf50"></div> <span id="leg-t0">0 ~ -5</span> (안정)</div>
-      <div class="leg-row"><div class="leg-box" style="background:#ffeb3b"></div> <span id="leg-t1">-5 ~ -10</span> (주의)</div>
-      <div class="leg-row"><div class="leg-box" style="background:#ff9800"></div> <span id="leg-t2">-10 ~ -20</span> (경계)</div>
-      <div class="leg-row"><div class="leg-box" style="background:#f44336"></div> <span id="leg-t3">-20 이하</span> (위험)</div>
+      <div style="font-weight:700; margin-bottom:4px; color:#fff;">연간 침하량 (mm/yr)</div>
+      <div class="leg-row"><div class="leg-box" style="background:#4caf50"></div> <span id="leg-t0">5mm 미만</span> <span style="color:#7a9bb5">(안정)</span></div>
+      <div class="leg-row"><div class="leg-box" style="background:#ffeb3b"></div> <span id="leg-t1">5 ~ 10mm</span> <span style="color:#7a9bb5">(주의)</span></div>
+      <div class="leg-row"><div class="leg-box" style="background:#ff9800"></div> <span id="leg-t2">10 ~ 20mm</span> <span style="color:#7a9bb5">(경계)</span></div>
+      <div class="leg-row"><div class="leg-box" style="background:#f44336"></div> <span id="leg-t3">20mm 이상</span> <span style="color:#7a9bb5">(위험)</span></div>
       <div style="margin-top:8px; padding-top:7px; border-top:1px solid #2a3a50;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
-          <span style="font-size:10px; color:#7a9bb5;">🎚 색상 구분 기준</span>
+          <span style="font-size:10px; color:#7a9bb5;">🎚 탐지 민감도</span>
           <span id="sens-label" style="font-size:10px; color:#4fc3f7; font-weight:700;">기본</span>
         </div>
         <input type="range" id="sens-slider" min="1" max="10" step="1" value="7"
           style="width:100%; accent-color:#4fc3f7; cursor:grab;"
           oninput="onSensChange(this.value)">
         <div style="display:flex; justify-content:space-between; font-size:9px; color:#4a6070; margin-top:1px;">
-          <span>둔감 (작은침하 무시)</span><span>민감 (작은침하 표시)</span>
+          <span>낮음 (대규모만)</span><span>높음 (미세침하도)</span>
         </div>
       </div>
       <div style="margin-top:7px; padding-top:7px; border-top:1px solid #2a3a50;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
-          <span style="font-size:10px; color:#7a9bb5;">🔍 표시 범위</span>
+          <span style="font-size:10px; color:#7a9bb5;">🔍 신호 신뢰도</span>
           <span id="tc-label" style="font-size:10px; color:#4fc3f7; font-weight:700;">전체 표시</span>
         </div>
         <input type="range" id="tc-slider" min="1" max="5" step="1" value="1"
           style="width:100%; accent-color:#4fc3f7; cursor:grab;"
           oninput="onTcChange(this.value)">
         <div style="display:flex; justify-content:space-between; font-size:9px; color:#4a6070; margin-top:1px;">
-          <span>강·하천 포함</span><span>도로·건물만</span>
+          <span>낮음 (전체)</span><span>높음 (구조물만)</span>
         </div>
       </div>
       <div style="margin-top:8px; padding-top:7px; border-top:1px solid #2a3a50; color:#8a9bb5; font-size:10px; max-width:200px; line-height:1.6;">
@@ -1101,11 +1101,12 @@ function onSensChange(val) {
 }
 function updateLegendThresholds() {
   const [t1, t2, t3] = getSensThresholds();
-  const f = v => v % 1 === 0 ? v : v.toFixed(1);
-  document.getElementById('leg-t0').textContent = `0 ~ ${f(t1)}`;
-  document.getElementById('leg-t1').textContent = `${f(t1)} ~ ${f(t2)}`;
-  document.getElementById('leg-t2').textContent = `${f(t2)} ~ ${f(t3)}`;
-  document.getElementById('leg-t3').textContent = `${f(t3)} 이하`;
+  // 절댓값으로 표시 (침하량은 양수 크기로 표현)
+  const f = v => { const a = Math.abs(v); return a % 1 === 0 ? a : a.toFixed(1); };
+  document.getElementById('leg-t0').textContent = `${f(t1)}mm 미만`;
+  document.getElementById('leg-t1').textContent = `${f(t1)} ~ ${f(t2)}mm`;
+  document.getElementById('leg-t2').textContent = `${f(t2)} ~ ${f(t3)}mm`;
+  document.getElementById('leg-t3').textContent = `${f(t3)}mm 이상`;
 }
 
 // ── 표시 범위 슬라이더 (데이터 백분위수 기반 5단계) ──────
