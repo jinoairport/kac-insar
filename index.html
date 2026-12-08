@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+<!-- html2canvas는 '화면저장' 버튼을 처음 누를 때만 불러옵니다 (초기 로딩 단축) -->
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: 'Malgun Gothic', sans-serif; background: #0f1923; color: #e0e0e0; height: 100dvh; display: flex; flex-direction: column; }
@@ -80,10 +80,11 @@
   }
   .stat { display: flex; align-items: center; gap: 5px; font-size: 12px; }
   .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
-  .dot.safe   { background: #4caf50; }
-  .dot.watch  { background: #ffeb3b; }
-  .dot.alert  { background: #ff9800; }
-  .dot.danger { background: #f44336; }
+  /* 색약 대응 팔레트: 안정(청) - 주의(황) - 경계(주황) - 위험(진적) */
+  .dot.safe   { background: #4aa3df; }
+  .dot.watch  { background: #ffd600; }
+  .dot.alert  { background: #ff8f00; }
+  .dot.danger { background: #d50000; }
 
   #main { flex: 1; display: flex; overflow: hidden; }
   #map  { flex: 1; position: relative; }
@@ -177,9 +178,38 @@
     position: absolute; bottom: 24px; left: 10px; z-index: 1000;
     background: rgba(26,38,54,0.92); padding: 10px 12px; border-radius: 6px;
     font-size: 11px; line-height: 1.8; border: 1px solid #2a3a50;
+    max-height: calc(100% - 110px); overflow-y: auto;
   }
   #legend .leg-row { display: flex; align-items: center; gap: 6px; }
   #legend .leg-box { width: 14px; height: 14px; border-radius: 2px; flex-shrink: 0; }
+  #legend-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; cursor: pointer; font-weight: 700; color: #fff; margin-bottom: 4px; }
+  #legend-caret { font-size: 10px; color: #4fc3f7; font-weight: 700; white-space: nowrap; }
+  #legend.collapsed #legend-more { display: none; }
+  #mode-row { display:flex; gap:4px; margin:2px 0 5px; }
+  #mode-row button { flex:1; padding:3px 4px; font-size:10px; background:#1a2636; color:#9fb3c8; border:1px solid #2a3a50; border-radius:3px; cursor:pointer; }
+  #mode-row button.on { background:#16405f; color:#fff; border-color:#4fc3f7; font-weight:700; }
+  #mode-note { font-size:9px; color:#7a9bb5; line-height:1.4; margin-bottom:4px; max-width:200px; }
+  #legend .leg-ctl { margin-top: 7px; padding-top: 7px; border-top: 1px solid #2a3a50; }
+  #legend .leg-ctl label { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #cfd8e3; cursor: pointer; }
+  #legend .leg-ctl input[type=checkbox] { accent-color: #4fc3f7; cursor: pointer; }
+
+  /* 격자는 이미지 한 장으로 그림 — 확대하면 칸이 또렷하게 보이도록 */
+  .grid-overlay { image-rendering: pixelated; image-rendering: crisp-edges; }
+
+  #grid-btn {
+    position: absolute; top: 196px; right: 10px; z-index: 1000;
+    background: #1a2636; color: #e0e0e0; border: 1px solid #2a3a50;
+    padding: 6px 10px; border-radius: 4px; font-size: 12px; cursor: pointer; white-space: nowrap;
+  }
+  #grid-btn:hover { background: #243446; border-color: #4fc3f7; color: #4fc3f7; }
+  #grid-btn.off { background: #2a1a00; border-color: #ff9800; color: #ff9800; }
+
+  #loading {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    z-index: 1100; background: rgba(15,25,35,0.92); border: 1px solid #4fc3f7; color: #cfe9f7;
+    padding: 12px 18px; border-radius: 8px; font-size: 13px; text-align: center;
+    display: none; max-width: 80%; line-height: 1.6; pointer-events: none;
+  }
 
   #demo-banner {
     background: #2a3a10; border-bottom: 1px solid #4a6020;
@@ -246,12 +276,37 @@
       <button id="ba-clear"  onclick="clearBoundary(event)">🗑 경계 삭제</button>
       <button id="ba-export" onclick="exportBoundary(event)">💾 GeoJSON</button>
     </div>
+    <button id="grid-btn" onclick="toggleGridVisible()">격자 끄기</button>
+    <div id="loading"></div>
     <div id="legend">
-      <div style="font-weight:700; margin-bottom:4px; color:#fff;">연간 침하량 (mm/yr)</div>
-      <div class="leg-row"><div class="leg-box" style="background:#4caf50"></div> <span id="leg-t0">5mm 미만</span> <span style="color:#7a9bb5">(안정)</span></div>
-      <div class="leg-row"><div class="leg-box" style="background:#ffeb3b"></div> <span id="leg-t1">5 ~ 10mm</span> <span style="color:#7a9bb5">(주의)</span></div>
-      <div class="leg-row"><div class="leg-box" style="background:#ff9800"></div> <span id="leg-t2">10 ~ 20mm</span> <span style="color:#7a9bb5">(경계)</span></div>
-      <div class="leg-row"><div class="leg-box" style="background:#f44336"></div> <span id="leg-t3">20mm 이상</span> <span style="color:#7a9bb5">(위험)</span></div>
+      <div id="legend-head" onclick="toggleLegend()">
+        <span>연간 침하량 (mm/yr)</span><span id="legend-caret">설정 ▾</span>
+      </div>
+      <div id="mode-row">
+        <button id="mode-abs" onclick="setMode(false)">기준점 대비</button>
+        <button id="mode-rel" onclick="setMode(true)">주변 대비</button>
+      </div>
+      <div id="mode-note"></div>
+      <div class="leg-row"><div class="leg-box" style="background:#4aa3df"></div> <span id="leg-t0">5mm 미만</span> <span style="color:#7a9bb5">(안정)</span></div>
+      <div class="leg-row"><div class="leg-box" style="background:#ffd600"></div> <span id="leg-t1">5 ~ 10mm</span> <span style="color:#7a9bb5">(주의)</span></div>
+      <div class="leg-row"><div class="leg-box" style="background:#ff8f00"></div> <span id="leg-t2">10 ~ 20mm</span> <span style="color:#7a9bb5">(경계)</span></div>
+      <div class="leg-row"><div class="leg-box" style="background:#d50000"></div> <span id="leg-t3">20mm 이상</span> <span style="color:#7a9bb5">(위험)</span></div>
+      <div id="legend-more">
+      <div class="leg-ctl">
+        <label><input type="checkbox" id="show-safe" onchange="onShowSafe(this.checked)"> 안정 구간도 칠하기</label>
+      </div>
+      <div class="leg-ctl">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
+          <span style="font-size:10px; color:#7a9bb5;">🎨 격자 투명도</span>
+          <span id="op-label" style="font-size:10px; color:#4fc3f7; font-weight:700;">65%</span>
+        </div>
+        <input type="range" id="op-slider" min="10" max="100" step="5" value="65"
+          style="width:100%; accent-color:#4fc3f7; cursor:grab;"
+          oninput="onOpacity(this.value)">
+        <div style="display:flex; justify-content:space-between; font-size:9px; color:#4a6070; margin-top:1px;">
+          <span>배경 선명</span><span>격자 선명</span>
+        </div>
+      </div>
       <div style="margin-top:8px; padding-top:7px; border-top:1px solid #2a3a50;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
           <span style="font-size:10px; color:#7a9bb5;">🎚 탐지 민감도</span>
@@ -282,6 +337,7 @@
           <span><span style="color:#fff; font-weight:600;">레이더 신호 비일관성 구역</span><br>관측 주기(48일) 내 공사·재개발 등으로 지표 변화가 크게 발생하여 레이더 신호 불일치, 분석 제외 구역</span>
         </div>
       </div>
+      </div><!-- /legend-more -->
     </div>
   </div>
 
@@ -303,21 +359,8 @@
   </div>
 </div>
 
-<!-- 공항별 실측 데이터 — 파일이 없으면 해당 공항은 더미 데이터 표시 -->
-<script src="data_GMP.js" onerror=""></script>
-<script src="data_CJU.js" onerror=""></script>
-<script src="data_PUS.js" onerror=""></script>
-<script src="data_TAE.js" onerror=""></script>
-<script src="data_HIN.js" onerror=""></script>
-<script src="data_USN.js" onerror=""></script>
-<script src="data_KPO.js" onerror=""></script>
-<script src="data_CJJ.js" onerror=""></script>
-<script src="data_KWJ.js" onerror=""></script>
-<script src="data_RSU.js" onerror=""></script>
-<script src="data_KUV.js" onerror=""></script>
-<script src="data_WJU.js" onerror=""></script>
-<script src="data_YNY.js" onerror=""></script>
-<script src="data_MWX.js" onerror=""></script>
+<!-- 공항별 실측 데이터(data_코드.js)는 해당 공항 탭을 눌렀을 때만 불러옵니다.
+     파일이 없으면 해당 공항은 더미 데이터를 표시합니다. -->
 
 <script>
 const AIRPORTS = [
@@ -337,12 +380,27 @@ const AIRPORTS = [
   {name:"무안공항",     code:"MWX", lat:34.9914, lon:126.3828},
 ];
 
+window.KAC_DATA = window.KAC_DATA || {};
+
+// 실측 데이터 파일(data_코드.js)이 있는 공항. 탭 표시(진하게/흐리게)에만 쓰이며,
+// 목록에 없는 공항도 탭을 누르면 data_코드.js를 찾아보고 없으면 더미를 표시합니다.
+// 새 공항 데이터를 추가하면 여기에 코드를 넣어 주세요.
+const DATA_AIRPORTS = ['PUS', 'TAE', 'HIN', 'USN', 'KPO'];
+
 let currentPeriod = null;
-let currentData   = null;
+let currentData   = null;   // 원본 데이터 객체 (dates, cell_m, airports, tc_pct …)
+let P             = null;   // 가공된 데이터 (배열 묶음 + 래스터 정보)
 let currentAirport = null;
 let selectedCell  = null;
-let gridLayer     = null;
+let selMarker     = null;
 let chartD = null, chartM = null;
+let loadToken = 0;
+
+// 표시 설정
+let SHOW_SAFE   = false;   // 안정 구간을 칠할지 (기본: 투명)
+let GRID_OPACITY = 0.65;   // 격자 전체 투명도
+let GRID_VISIBLE = true;
+let REL_MODE     = true;   // true: 주변 대비(부등침하), false: 기준점 대비(절대)   // 격자 켜기/끄기
 let gpsWatchId = null, gpsMarker = null, gpsCircle = null, gpsActive = false;
 
 // ── 경계 설정 ─────────────────────────────────────────────
@@ -554,40 +612,46 @@ function stopGps() {
 // 감도 슬라이더: 기준 임계값에 배율 적용
 let SENS_SCALE = 1.0;  // 1=기본, 0.5=민감, 2=둔감
 function getSensThresholds() {
+  if (REL_MODE && P && P.relSigma) {          // 주변 대비: 데이터의 흩어진 정도(σ)의 2·3·4.5배
+    const s = P.relSigma * SENS_SCALE;
+    return [-2 * s, -3 * s, -4.5 * s];
+  }
   return [-5 * SENS_SCALE, -10 * SENS_SCALE, -20 * SENS_SCALE];
 }
-function velColor(v) {
+// 등급: 0 안정 / 1 주의 / 2 경계 / 3 위험  (색약 대응: 청-황-주황-진적)
+const CLASS_COLOR = ['#4aa3df', '#ffd600', '#ff8f00', '#d50000'];
+const CLASS_LABEL = ['안정', '주의', '경계', '위험'];
+const CLASS_ALPHA = [0.40, 0.62, 0.78, 0.90];   // 등급별 기본 불투명도 (전체 투명도 슬라이더와 곱해짐)
+function velClass(v) {
   const [t1, t2, t3] = getSensThresholds();
-  if (v > t1) return '#4caf50';
-  if (v > t2) return '#ffeb3b';
-  if (v > t3) return '#ff9800';
-  return '#f44336';
+  return v > t1 ? 0 : v > t2 ? 1 : v > t3 ? 2 : 3;
 }
-function velLabel(v) {
-  const [t1, t2, t3] = getSensThresholds();
-  if (v > t1) return '안정';
-  if (v > t2) return '주의';
-  if (v > t3) return '경계';
-  return '위험';
+function velColor(v) { return CLASS_COLOR[velClass(v)]; }
+function velLabel(v) { return CLASS_LABEL[velClass(v)]; }
+
+// 날짜 문자열("2014.11.02" 또는 "2024.06") → 소수점 연도. 일(日)까지 반영해 속도 오차를 줄임
+function dateToYears(d) {
+  const p = String(d).split('.');
+  const y = parseInt(p[0], 10), m = parseInt(p[1], 10) || 1, dd = parseInt(p[2], 10) || 15;
+  return y + ((Date.UTC(y, m - 1, dd) - Date.UTC(y, 0, 1)) / 86400000) / 365.25;
 }
 
+// 선형 회귀 기울기 (mm/yr). 그래프 추세선과 단일 지점 계산에 사용
 function calcVelocity(ts, dates) {
-  const valid = ts.map((v, i) => [i, v]).filter(([, v]) => v != null);
-  const n = valid.length;
+  const n0 = ts.length;
+  const xs = (dates && dates.length >= n0)
+    ? ts.map((_, i) => dateToYears(dates[i]) - dateToYears(dates[0]))
+    : ts.map((_, i) => i / 12);
+  let n = 0, sx = 0, sy = 0, sxy = 0, sx2 = 0;
+  for (let i = 0; i < n0; i++) {
+    const y = ts[i];
+    if (y == null || y !== y) continue;
+    const x = xs[i];
+    n++; sx += x; sy += y; sxy += x * y; sx2 += x * x;
+  }
   if (n < 2) return 0;
-  // 실제 날짜(개월 단위) 사용, 없으면 인덱스 사용
-  const parseMonths = d => {
-    const p = d.split('.');
-    return parseInt(p[0]) * 12 + parseInt(p[1]);
-  };
-  const xs = dates && dates.length >= ts.length
-    ? (() => { const t0 = parseMonths(dates[0]); return ts.map((_, i) => parseMonths(dates[i]) - t0); })()
-    : ts.map((_, i) => i);
-  const pts = valid.map(([i, v]) => [xs[i], v]);
-  let sx=0, sy=0, sxy=0, sx2=0;
-  for (const [x, y] of pts) { sx+=x; sy+=y; sxy+=x*y; sx2+=x*x; }
-  const denom = n*sx2 - sx*sx;
-  return denom === 0 ? 0 : (n*sxy - sx*sy) / denom * 12;
+  const denom = n * sx2 - sx * sx;
+  return denom === 0 ? 0 : (n * sxy - sx * sy) / denom;
 }
 
 function sliceByPeriod(cell, allDates) {
@@ -618,7 +682,7 @@ function buildSlider(dates) {
   const latestYear = parseInt(dates[eiIdx].substring(0, 4));
   const fiveYearsAgo = String(latestYear - 5);
   const startIdx = dates.findIndex(d => d.substring(0, 4) >= fiveYearsAgo);
-  siIdx = startIdx >= 0 ? startIdx : 0;
+  siIdx = 0;   // 처음에는 전체 기간 (짧은 기간은 노이즈가 커서 기본값으로 쓰지 않음)
 
   updateSliderUI();
   removeSliderTicks();
@@ -671,7 +735,8 @@ function updateSliderUI() {
   document.getElementById('slider-fill').style.width = (rPct - lPct) + '%';
   document.getElementById('min-warn').style.display = 'none';
   document.getElementById('period-label').style.color = '#4fc3f7';
-  document.getElementById('period-label').textContent = periodStr(siIdx, eiIdx);
+  const spanY = dateToYears(sliderDates[eiIdx]) - dateToYears(sliderDates[siIdx]);
+  document.getElementById('period-label').textContent = periodStr(siIdx, eiIdx) + (spanY < 3 ? '  ⚠ 짧은 기간은 노이즈가 큼' : '');
 }
 
 function applyPeriod() {
@@ -742,12 +807,34 @@ const satLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/servic
 let useSat = false;
 osmLayer.addTo(map);
 
+// 격자 이미지 전용 pane: 지도 타일 위, 경계선·GPS 표시 아래
+map.createPane('gridPane');
+map.getPane('gridPane').style.zIndex = 300;
+map.getPane('gridPane').style.pointerEvents = 'none';
+
+// 외부 스크립트를 처음 필요할 때 한 번만 불러오기
+const _scriptCache = {};
+function loadScriptOnce(url) {
+  if (_scriptCache[url]) return _scriptCache[url];
+  _scriptCache[url] = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = url; s.async = true;
+    s.onload = () => resolve();
+    s.onerror = () => { delete _scriptCache[url]; reject(new Error('스크립트를 불러오지 못했습니다: ' + url)); };
+    document.head.appendChild(s);
+  });
+  return _scriptCache[url];
+}
+
 // ── 화면 저장 ──────────────────────────────────────────────
 async function downloadMap() {
   const btn = document.getElementById('download-btn');
   btn.textContent = '저장 중…';
   btn.disabled = true;
   try {
+    if (typeof html2canvas === 'undefined') {
+      await loadScriptOnce('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js');
+    }
     const target = document.getElementById('main');
     const canvas = await html2canvas(target, {
       useCORS: true, allowTaint: false, logging: false,
@@ -804,177 +891,432 @@ function toggleLayer() {
 }
 
 // ── 공항 구역 필터 ─────────────────────────────────────────
-function isInAirportZone(cell) {
-  if (!currentAirport) return true;
-  const data = currentData;
-  const buf = (data && data.airport_buf) || 0.04;
-
-  // 새 형식: airports 배열 포함
-  if (data && data.airports) {
-    const ap = data.airports.find(a => a.code === currentAirport.code);
-    if (!ap) return true;
-    return Math.abs(cell.lat - ap.lat) <= buf &&
-           Math.abs(cell.lon - ap.lon) <= buf;
+// 공항 중심·범위는 데이터 가공 단계에서 한 번만 계산해 둡니다.
+function airportZoneOf(data) {
+  const buf = data.airport_buf || 0.04;
+  if (data.airports) {
+    const ap = data.airports.find(a => currentAirport && a.code === currentAirport.code);
+    return ap ? { lat: ap.lat, lon: ap.lon, buf } : null;
   }
-  // 구 형식: center_lat/center_lon
-  if (data && data.center_lat) {
-    return Math.abs(cell.lat - data.center_lat) <= buf &&
-           Math.abs(cell.lon - data.center_lon) <= buf;
-  }
-  return true;
+  if (data.center_lat) return { lat: data.center_lat, lon: data.center_lon, buf };
+  return null;
 }
 
 function onFilterChange() {
-  if (currentData) renderGrid(currentData);
+  renderGrid();
 }
 
-// ── 격자 보간: 원본 셀 사이에 이중선형 중간값 삽입 (2× 업샘플) ──
-function buildInterpolatedData(data) {
-  if (data._interp) return data._interp;
-  const cells = data.cells;
-  const cellM = data.cell_m || 80;
+// ── 데이터 가공 ────────────────────────────────────────────
+// 22만 개 격자를 객체로 들고 있지 않고 배열 묶음으로 바꿔 메모리와 계산 시간을 줄입니다.
+// 격자 전체는 지도 좌표(웹메르카토르)에 맞춘 이미지 한 장으로 칠합니다.
+const EARTH_R = 6378137;
+function mercX(lon) { return EARTH_R * lon * Math.PI / 180; }
+function mercY(lat) { return EARTH_R * Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)); }
+function unmercX(x) { return x / EARTH_R * 180 / Math.PI; }
+function unmercY(y) { return (2 * Math.atan(Math.exp(y / EARTH_R)) - Math.PI / 2) * 180 / Math.PI; }
 
-  // 격자 간격: 위/경도 고유값 정렬 후 중앙값 차이
-  const lats = [...new Set(cells.map(c => c.lat))].sort((a, b) => a - b);
-  const lons = [...new Set(cells.map(c => c.lon))].sort((a, b) => a - b);
-  if (lats.length < 3 || lons.length < 3) { data._interp = data; return data; }
-  const med = arr => arr[Math.floor(arr.length / 2)];
-  const dLat = med([...lats.slice(1, 21).map((v, i) => v - lats[i])].sort((a, b) => a - b));
-  const dLon = med([...lons.slice(1, 21).map((v, i) => v - lons[i])].sort((a, b) => a - b));
-  if (!dLat || !dLon) { data._interp = data; return data; }
+function prepareData(data) {
+  if (data._p) return data._p;
+  const cells = data.cells || [];
+  const n = cells.length, nd = data.dates.length;
+  const lat = new Float64Array(n), lon = new Float64Array(n);
+  const v = new Float32Array(n), tc = new Uint8Array(n);
 
-  const R = 5;
-  const cmap = new Map();
-  cells.forEach(c => cmap.set(`${c.lat.toFixed(R)}_${c.lon.toFixed(R)}`, c));
-  const get = (lat, lon) => cmap.get(`${parseFloat(lat.toFixed(R))}_${parseFloat(lon.toFixed(R))}`);
+  // 시계열 저장 형식: 모두 정수이고 결측이 없으면 Int16(메모리 절약), 아니면 Float32
+  let useInt = true, maxAbs = 0;
+  for (let i = 0; i < n && useInt; i++) {
+    const ts = cells[i].ts;
+    if (!ts || ts.length !== nd) { useInt = false; break; }
+    for (let j = 0; j < nd; j++) {
+      const t = ts[j];
+      if (t == null || (t | 0) !== t) { useInt = false; break; }
+      const a = t < 0 ? -t : t;
+      if (a > maxAbs) maxAbs = a;
+    }
+  }
+  if (maxAbs >= 32000) useInt = false;
+  const TS = useInt ? new Int16Array(n * nd) : new Float32Array(n * nd);
+  let hasNaN = false;
+  for (let i = 0; i < n; i++) {
+    const c = cells[i];
+    lat[i] = c.lat; lon[i] = c.lon; v[i] = c.v;
+    tc[i] = Math.max(0, Math.min(255, c.tc == null ? 100 : c.tc));
+    const ts = c.ts, base = i * nd;
+    for (let j = 0; j < nd; j++) {
+      const t = ts ? ts[j] : null;
+      if (t == null || t !== t) { TS[base + j] = NaN; hasNaN = true; }
+      else TS[base + j] = t;
+    }
+    c.ts = null;                       // 원본 배열은 바로 해제
+  }
 
-  const avgTs = tsList => {
-    const valid = tsList.filter(Boolean);
-    if (!valid.length || !valid[0]) return null;
-    return valid[0].map((_, i) => {
-      const vals = valid.map(ts => ts[i]).filter(v => v != null);
-      return vals.length ? parseFloat((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1)) : null;
-    });
+  // 날짜 → 소수 연도 (일 단위까지 반영)
+  const xy = new Float64Array(nd);
+  const y0 = nd ? dateToYears(data.dates[0]) : 0;
+  for (let j = 0; j < nd; j++) xy[j] = dateToYears(data.dates[j]) - y0;
+
+  const p = {
+    n, nd, lat, lon, v, tc, TS, hasNaN, xy,
+    zone: airportZoneOf(data),
+    vel: v, velKey: '', gx: null, gy: null, GW: 0, GH: 0,
+    vis: new Uint8Array(n),
+    raster: null,
   };
 
-  const mk = ns => ({
-    lat: parseFloat((ns.reduce((s, c) => s + c.lat, 0) / ns.length).toFixed(R)),
-    lon: parseFloat((ns.reduce((s, c) => s + c.lon, 0) / ns.length).toFixed(R)),
-    v:   parseFloat((ns.reduce((s, c) => s + c.v,   0) / ns.length).toFixed(1)),
-    ts:  avgTs(ns.map(c => c.ts)),
-  });
-
-  const extra = [];
-  cells.forEach(c => {
-    const r = get(c.lat,        c.lon + dLon);
-    const u = get(c.lat + dLat, c.lon);
-    const d = get(c.lat + dLat, c.lon + dLon);
-    if (r)         extra.push(mk([c, r]));
-    if (u)         extra.push(mk([c, u]));
-    if (r && u && d) extra.push(mk([c, r, u, d]));
-  });
-
-  data._interp = { ...data, cells: [...cells, ...extra] };
-  return data._interp;
-}
-
-// ── 격자 렌더링 (캔버스 렌더러 + 뷰포트 컬링) ──────────────
-const RENDERER = L.canvas({ padding: 0.5 });
-
-// 통계 계산 (전체 셀 대상, 화면 밖 포함)
-function computeStats(data) {
-  const airportOnly = document.getElementById('airport-only').checked;
-  let cntSafe=0, cntWatch=0, cntAlert=0, cntDanger=0;
-  data.cells.forEach(cell => {
-    if (airportOnly && !isInAirportZone(cell)) return;
-    if (boundaryActive && boundaryPoints.length >= 3 && !pointInPolygon(cell.lat, cell.lon, boundaryPoints)) return;
-    const { ts, dates } = sliceByPeriod(cell, data.dates);
-    const v = currentPeriod ? parseFloat(calcVelocity(ts, dates).toFixed(1)) : cell.v;
-    const [st1, st2, st3] = getSensThresholds();
-    if (v > st1)      cntSafe++;
-    else if (v > st2) cntWatch++;
-    else if (v > st3) cntAlert++;
-    else              cntDanger++;
-  });
-  const total = cntSafe + cntWatch + cntAlert + cntDanger;
-  document.getElementById('cnt-safe').textContent   = cntSafe;
-  document.getElementById('cnt-watch').textContent  = cntWatch;
-  document.getElementById('cnt-alert').textContent  = cntAlert;
-  document.getElementById('cnt-danger').textContent = cntDanger;
-  document.getElementById('total-cnt').textContent  =
-    document.getElementById('airport-only').checked
-      ? `공항구역 ${total} / 전체 ${data.cells.length}개 격자`
-      : `총 ${data.cells.length}개 격자`;
-  document.getElementById('updated').textContent = `갱신: ${data.generated}`;
-}
-
-// 화면 내 격자만 그리기 (줌·패닝 시 재호출)
-function renderVisible() {
-  if (!currentData) return;
-  const data = buildInterpolatedData(currentData);
-  if (gridLayer) { map.removeLayer(gridLayer); gridLayer = null; }
-
-  const zoom   = map.getZoom();
-  const bounds = map.getBounds().pad(0.5);
-  const airportOnly = document.getElementById('airport-only').checked;
-
-  const latSize = (data.cell_m || 80) / 111000;
-  const cellPx  = latSize * 256 * Math.pow(2, zoom) / 360;
-  const useCircle = cellPx < 3;
-  const step = cellPx < 0.5 ? 8 : cellPx < 1 ? 4 : cellPx < 2 ? 2 : 1;
-
-  const layers = [];
-  data.cells.forEach((cell, idx) => {
-    if (idx % step !== 0) return;
-    if (airportOnly && !isInAirportZone(cell)) return;
-    if (boundaryActive && boundaryPoints.length >= 3 && !pointInPolygon(cell.lat, cell.lon, boundaryPoints)) return;
-    if (!bounds.contains([cell.lat, cell.lon])) return;
-    if ((cell.tc ?? 100) < MIN_TC_WEB) return;  // TC 신뢰도 필터
-
-    const { ts, dates } = sliceByPeriod(cell, data.dates);
-    const v   = currentPeriod ? parseFloat(calcVelocity(ts, dates).toFixed(1)) : cell.v;
-    const col = velColor(v);
-
-    let layer;
-    if (useCircle) {
-      layer = L.circleMarker([cell.lat, cell.lon], {
-        renderer: RENDERER, radius: 2,
-        fillColor: col, fillOpacity: 0.85,
-        color: 'transparent', weight: 0
-      });
-    } else {
-      // 경도 방향은 위도별 cos 보정으로 격자 간격에 딱 맞춤
-      const lonSize = latSize / Math.cos(cell.lat * Math.PI / 180);
-      layer = L.rectangle(
-        [[cell.lat - latSize/2, cell.lon - lonSize/2],
-         [cell.lat + latSize/2, cell.lon + lonSize/2]],
-        { renderer: RENDERER,
-          fillColor: col, fillOpacity: 0.75,
-          color: col, weight: 0.3, opacity: 0.4 }
-      );
+  if (n > 0) {
+    const cellM = data.cell_m || 80;
+    let latMin = Infinity, latMax = -Infinity;
+    for (let i = 0; i < n; i++) { if (lat[i] < latMin) latMin = lat[i]; if (lat[i] > latMax) latMax = lat[i]; }
+    const k = 1 / Math.cos((latMin + latMax) / 2 * Math.PI / 180);   // 메르카토르 확대율
+    const cellMerc = cellM * k;
+    const blockM = Math.max(300, cellM * 8) * k;   // 주변 중앙값용 블록(약 300m)
+    const mx = new Float64Array(n), my = new Float64Array(n);
+    let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+    for (let i = 0; i < n; i++) {
+      mx[i] = mercX(lon[i]); my[i] = mercY(lat[i]);
+      if (mx[i] < xMin) xMin = mx[i]; if (mx[i] > xMax) xMax = mx[i];
+      if (my[i] < yMin) yMin = my[i]; if (my[i] > yMax) yMax = my[i];
     }
-    layer.on('click', () => { selectedCell = cell; showCell(cell, data.dates); });
-    layers.push(layer);
-  });
-
-  gridLayer = L.layerGroup(layers).addTo(map);
+    xMin -= cellMerc / 2; xMax += cellMerc / 2; yMin -= cellMerc / 2; yMax += cellMerc / 2;
+    let pxm = cellMerc / 4;                       // 격자 한 칸 = 이미지 4픽셀
+    let W = Math.ceil((xMax - xMin) / pxm) + 1, H = Math.ceil((yMax - yMin) / pxm) + 1;
+    while (W * H > 9e6) {                          // 이미지가 너무 크면 해상도를 낮춤
+      pxm *= 1.15;
+      W = Math.ceil((xMax - xMin) / pxm) + 1; H = Math.ceil((yMax - yMin) / pxm) + 1;
+    }
+    const cellPx = cellMerc / pxm;
+    const w = Math.max(1, Math.ceil(cellPx) + (cellPx >= 2 ? 1 : 0));   // 틈이 생기지 않게 1px 겹침
+    const px0 = new Int32Array(n), py0 = new Int32Array(n);
+    for (let i = 0; i < n; i++) {
+      let x = Math.round((mx[i] - xMin) / pxm - w / 2);
+      let y = Math.round((yMax - my[i]) / pxm - w / 2);
+      px0[i] = x < 0 ? 0 : (x > W - w ? W - w : x);
+      py0[i] = y < 0 ? 0 : (y > H - w ? H - w : y);
+    }
+    // 클릭 위치 → 격자 번호를 찾기 위한 색인 이미지
+    const idx = new Int32Array(W * H);
+    for (let i = 0; i < n; i++) {
+      let o = py0[i] * W + px0[i];
+      for (let r = 0; r < w; r++) { for (let c = 0; c < w; c++) idx[o + c] = i + 1; o += W; }
+    }
+    p.GW = Math.ceil((xMax - xMin) / blockM) + 1; p.GH = Math.ceil((yMax - yMin) / blockM) + 1;
+    p.gx = new Float32Array(n); p.gy = new Float32Array(n);
+    for (let i = 0; i < n; i++) { p.gx[i] = (mx[i] - xMin) / blockM; p.gy[i] = (my[i] - yMin) / blockM; }
+    p.raster = {
+      W, H, xMin, yMax, pxm, w, px0, py0, idx,
+      bounds: [[unmercY(yMax - H * pxm), unmercX(xMin)], [unmercY(yMax), unmercX(xMin + W * pxm)]],
+      canvas: null, ctx: null, img: null, buf: null,
+    };
+  }
+  data._p = p;
+  data.cells = null;                   // 원본 격자 객체 해제
+  return p;
 }
 
-function renderGrid(data) {
-  currentData = data;
-  computeStats(data);
-  renderVisible();
+// 기간별 침하속도: 기간이 바뀔 때만 한 번 계산해 저장 (mm/yr)
+function medianOf(arr, len) {
+  const a = arr.subarray(0, len); a.sort();
+  return len % 2 ? a[len >> 1] : (a[len / 2 - 1] + a[len / 2]) / 2;
 }
 
-// 줌·패닝 시 화면 내 격자만 재렌더
-map.on('zoomend moveend', renderVisible);
+// 각 격자의 "주변 기준값" = 약 900m 창의 중앙값 (블록 중앙값 → 3x3 중앙값 → 쌍선형 보간)
+function localReference(base) {
+  const { n, gx, gy, GW, GH } = P;
+  const cnt = new Int32Array(GW * GH);
+  const bid = new Int32Array(n);
+  for (let i = 0; i < n; i++) {
+    const b = Math.min(GH - 1, gy[i] | 0) * GW + Math.min(GW - 1, gx[i] | 0);
+    bid[i] = b; cnt[b]++;
+  }
+  const start = new Int32Array(GW * GH + 1);
+  for (let b = 0; b < GW * GH; b++) start[b + 1] = start[b] + cnt[b];
+  const fill = start.slice(0, GW * GH), vals = new Float32Array(n);
+  for (let i = 0; i < n; i++) vals[fill[bid[i]]++] = base[i];
+  const tmp = new Float32Array(Math.max(1, ...cnt.length ? [cnt.reduce((m, c) => c > m ? c : m, 0)] : [1]));
+  const MINC = 12;
+  const bm = new Float32Array(GW * GH).fill(NaN);
+  for (let b = 0; b < GW * GH; b++) {
+    const c = cnt[b]; if (c < MINC) continue;
+    for (let q = 0; q < c; q++) tmp[q] = vals[start[b] + q];
+    bm[b] = medianOf(tmp, c);
+  }
+  const gmArr = Float32Array.from(base).sort();
+  const gMed = gmArr[gmArr.length >> 1];
+  const rb = new Float32Array(GW * GH).fill(NaN), nb = new Float32Array(9);
+  for (let by = 0; by < GH; by++) for (let bx = 0; bx < GW; bx++) {
+    let m = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const x = bx + dx, y = by + dy;
+      if (x < 0 || y < 0 || x >= GW || y >= GH) continue;
+      const t = bm[y * GW + x]; if (t === t) nb[m++] = t;
+    }
+    if (m >= 3) rb[by * GW + bx] = medianOf(nb, m);
+  }
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const fx = gx[i] - 0.5, fy = gy[i] - 0.5;
+    const x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+    let sw = 0, sv = 0;
+    for (let dy = 0; dy <= 1; dy++) for (let dx = 0; dx <= 1; dx++) {
+      const x = x0 + dx, y = y0 + dy;
+      if (x < 0 || y < 0 || x >= GW || y >= GH) continue;
+      const t = rb[y * GW + x]; if (t !== t) continue;
+      const w = (dx ? tx : 1 - tx) * (dy ? ty : 1 - ty);
+      sw += w; sv += w * t;
+    }
+    out[i] = base[i] - (sw > 1e-6 ? sv / sw : gMed);
+  }
+  return out;
+}
+
+// 기간·표시 방식이 바뀔 때만 한 번 계산해 저장 (mm/yr)
+function ensureVel() {
+  const key = (currentPeriod ? currentPeriod.si + '-' + currentPeriod.ei : 'all') + '|' + (REL_MODE ? 'rel' : 'abs');
+  if (P.velKey === key) return;
+  let base;
+  if (!currentPeriod) base = P.v;
+  else {
+    const { n, nd, TS, xy, hasNaN } = P;
+    const si = currentPeriod.si, ei = currentPeriod.ei;
+    base = new Float32Array(n);
+    if (!hasNaN) {
+      const m = ei - si + 1;
+      let sx = 0, sx2 = 0;
+      for (let j = si; j <= ei; j++) { sx += xy[j]; sx2 += xy[j] * xy[j]; }
+      const denom = m * sx2 - sx * sx;
+      if (denom !== 0) {
+        for (let i = 0; i < n; i++) {
+          const b0 = i * nd;
+          let sy = 0, sxy = 0;
+          for (let j = si; j <= ei; j++) { const y = TS[b0 + j]; sy += y; sxy += xy[j] * y; }
+          base[i] = (m * sxy - sx * sy) / denom;
+        }
+      }
+    } else {
+      for (let i = 0; i < n; i++) {
+        const b0 = i * nd;
+        let cnt = 0, sx = 0, sy = 0, sxy = 0, sx2 = 0;
+        for (let j = si; j <= ei; j++) {
+          const y = TS[b0 + j]; if (y !== y) continue;
+          const x = xy[j]; cnt++; sx += x; sy += y; sxy += x * y; sx2 += x * x;
+        }
+        const denom = cnt * sx2 - sx * sx;
+        base[i] = (cnt >= 2 && denom !== 0) ? (cnt * sxy - sx * sy) / denom : 0;
+      }
+    }
+  }
+  P.vel = (REL_MODE && P.gx) ? localReference(base) : base;
+  if (REL_MODE && P.gx) {                      // 로버스트 σ = 1.4826 × MAD (극단값에 흔들리지 않음)
+    const srt = Float32Array.from(P.vel).sort(), n = srt.length, med = srt[n >> 1];
+    const dev = new Float32Array(n);
+    for (let i = 0; i < n; i++) dev[i] = Math.abs(P.vel[i] - med);
+    dev.sort();
+    P.relSigma = Math.max(0.5, 1.4826 * dev[n >> 1]);
+  }
+  P.velKey = key;
+}
+
+function setMode(rel) {
+  REL_MODE = rel;
+  updateModeUI();
+  renderGrid();
+  if (selectedCell) showCell(selectedCell, currentData.dates);
+}
+function updateModeUI() {
+  document.getElementById('mode-abs').className = REL_MODE ? '' : 'on';
+  document.getElementById('mode-rel').className = REL_MODE ? 'on' : '';
+  document.getElementById('mode-note').textContent = REL_MODE
+    ? '주변 약 900m 중앙값보다 얼마나 더 가라앉는가 (기준점 오차 영향 없음)'
+    : '기준점 대비 상대값 (절대 침하량 아님, 기준점 선택에 따라 전체가 이동)';
+}
+
+// ── 격자 그리기 (이미지 한 장) ─────────────────────────────
+const CLASS_PACKED = new Uint32Array(4);   // 등급별 색 (RGBA 한 칸)
+(function packColors() {
+  for (let c = 0; c < 4; c++) {
+    const h = CLASS_COLOR[c];
+    const r = parseInt(h.substr(1, 2), 16), g = parseInt(h.substr(3, 2), 16), b = parseInt(h.substr(5, 2), 16);
+    const a = Math.round(CLASS_ALPHA[c] * 255);
+    CLASS_PACKED[c] = ((a << 24) | (b << 16) | (g << 8) | r) >>> 0;
+  }
+})();
+
+let gridOverlay = null, gridOverlayP = null, lastBlobUrl = null;
+let renderTimer = null, renderSeq = 0;
+
+function renderGrid() {                       // 짧게 모아서 한 번만 그림 (슬라이더 연속 조작 대비)
+  clearTimeout(renderTimer);
+  renderTimer = setTimeout(doRender, 25);
+}
+
+function doRender() {
+  if (!P || !P.raster) return;
+  const seq = ++renderSeq;
+  ensureVel();
+  const R = P.raster, n = P.n, vel = P.vel, tc = P.tc, lat = P.lat, lon = P.lon, vis = P.vis;
+  if (!R.canvas) {
+    R.canvas = document.createElement('canvas');
+    R.canvas.width = R.W; R.canvas.height = R.H;
+    R.ctx = R.canvas.getContext('2d');
+    R.img = R.ctx.createImageData(R.W, R.H);
+    R.buf = new Uint32Array(R.img.data.buffer);
+  }
+  const buf = R.buf;
+  buf.fill(0);
+
+  const airportOnly = document.getElementById('airport-only').checked;
+  const zone = airportOnly ? P.zone : null;
+  const poly = (boundaryActive && boundaryPoints.length >= 3) ? boundaryPoints : null;
+  let bb = null;
+  if (poly) {
+    bb = [Infinity, -Infinity, Infinity, -Infinity];   // latMin, latMax, lonMin, lonMax
+    for (const [la, lo] of poly) {
+      if (la < bb[0]) bb[0] = la; if (la > bb[1]) bb[1] = la;
+      if (lo < bb[2]) bb[2] = lo; if (lo > bb[3]) bb[3] = lo;
+    }
+  }
+  updateLegendThresholds();
+  const [t1, t2, t3] = getSensThresholds();
+  const counts = [0, 0, 0, 0];
+  let total = 0;
+  const px0 = R.px0, py0 = R.py0, w = R.w, W = R.W;
+
+  for (let i = 0; i < n; i++) {
+    vis[i] = 0;
+    // 공항 구역·경계 안에 있는 격자만 통계에 포함 (신뢰도 필터와 무관)
+    if (zone && (Math.abs(lat[i] - zone.lat) > zone.buf || Math.abs(lon[i] - zone.lon) > zone.buf)) continue;
+    if (poly && (lat[i] < bb[0] || lat[i] > bb[1] || lon[i] < bb[2] || lon[i] > bb[3] ||
+                 !pointInPolygon(lat[i], lon[i], poly))) continue;
+    const vv = vel[i];
+    const c = vv > t1 ? 0 : vv > t2 ? 1 : vv > t3 ? 2 : 3;
+    counts[c]++; total++;
+    if (tc[i] < MIN_TC_WEB) continue;          // 신호 신뢰도 필터: 그리지 않고 선택도 안 됨
+    vis[i] = 1;
+    if (c === 0 && !SHOW_SAFE) continue;       // 안정 구간은 기본적으로 칠하지 않음 (배경이 보이도록)
+    const col = CLASS_PACKED[c];
+    let o = py0[i] * W + px0[i];
+    for (let r = 0; r < w; r++) { for (let q = 0; q < w; q++) buf[o + q] = col; o += W; }
+  }
+
+  document.getElementById('cnt-safe').textContent   = counts[0].toLocaleString();
+  document.getElementById('cnt-watch').textContent  = counts[1].toLocaleString();
+  document.getElementById('cnt-alert').textContent  = counts[2].toLocaleString();
+  document.getElementById('cnt-danger').textContent = counts[3].toLocaleString();
+  document.getElementById('total-cnt').textContent  = airportOnly
+    ? `공항구역 ${total.toLocaleString()} / 전체 ${n.toLocaleString()}개 격자`
+    : `총 ${n.toLocaleString()}개 격자`;
+  document.getElementById('updated').textContent = `갱신: ${currentData.generated}`;
+
+  R.ctx.putImageData(R.img, 0, 0);
+  R.canvas.toBlob(blob => {
+    if (!blob || seq !== renderSeq) return;    // 더 최신 요청이 있으면 버림
+    showGridImage(URL.createObjectURL(blob));
+  }, 'image/png');
+}
+
+function showGridImage(url) {
+  const bounds = L.latLngBounds(P.raster.bounds);
+  if (!gridOverlay) {
+    gridOverlay = L.imageOverlay(url, bounds, {
+      pane: 'gridPane', className: 'grid-overlay', interactive: false,
+      opacity: GRID_VISIBLE ? GRID_OPACITY : 0
+    }).addTo(map);
+  } else {
+    if (gridOverlayP !== P) gridOverlay.setBounds(bounds);
+    gridOverlay.setUrl(url);
+  }
+  gridOverlayP = P;
+  const old = lastBlobUrl;
+  lastBlobUrl = url;
+  if (old) setTimeout(() => URL.revokeObjectURL(old), 2000);
+  updateGridSmoothing();
+}
+
+// 많이 축소했을 때는 부드럽게, 확대하면 칸이 또렷하게
+function updateGridSmoothing() {
+  if (!gridOverlay || !P || !P.raster) return;
+  const el = gridOverlay.getElement();
+  if (!el) return;
+  const mpp = 156543.03392804097 / Math.pow(2, map.getZoom());   // 화면 1px당 지도 미터
+  el.style.imageRendering = (P.raster.pxm / mpp >= 1) ? 'pixelated' : 'auto';
+}
+map.on('zoomend', updateGridSmoothing);
+
+function applyGridOpacity() {
+  if (gridOverlay) gridOverlay.setOpacity(GRID_VISIBLE ? GRID_OPACITY : 0);
+}
+function onOpacity(val) {
+  GRID_OPACITY = parseInt(val, 10) / 100;
+  document.getElementById('op-label').textContent = val + '%';
+  applyGridOpacity();
+}
+function onShowSafe(checked) {
+  SHOW_SAFE = checked;
+  renderGrid();
+}
+function toggleGridVisible() {
+  GRID_VISIBLE = !GRID_VISIBLE;
+  const btn = document.getElementById('grid-btn');
+  btn.textContent = GRID_VISIBLE ? '격자 끄기' : '격자 켜기';
+  btn.className = GRID_VISIBLE ? '' : 'off';
+  applyGridOpacity();
+}
+function toggleLegend() {
+  const lg = document.getElementById('legend');
+  lg.classList.toggle('collapsed');
+  document.getElementById('legend-caret').textContent = lg.classList.contains('collapsed') ? '설정 ▸' : '설정 ▾';
+}
+
+// ── 지점 선택 (지도 클릭 → 격자 찾기) ──────────────────────
+function cellObj(i) {
+  const nd = P.nd, base = i * nd, ts = new Array(nd);
+  for (let j = 0; j < nd; j++) { const t = P.TS[base + j]; ts[j] = (t === t) ? t : null; }
+  return { idx: i, lat: P.lat[i], lon: P.lon[i], v: Math.round(P.v[i] * 10) / 10, tc: P.tc[i], ts };
+}
+
+function clearSelectionMarker() {
+  if (selMarker) { map.removeLayer(selMarker); selMarker = null; }
+}
+
+function selectCell(i) {
+  const cell = cellObj(i);
+  selectedCell = cell;
+  clearSelectionMarker();
+  const hl = (currentData.cell_m || 80) / 2 / 111320;
+  const hlon = hl / Math.cos(cell.lat * Math.PI / 180);
+  selMarker = L.rectangle([[cell.lat - hl, cell.lon - hlon], [cell.lat + hl, cell.lon + hlon]],
+    { color: '#ffffff', weight: 2, fill: false, interactive: false }).addTo(map);
+  showCell(cell, currentData.dates);
+}
+
+function onMapSelect(e) {
+  if (!P || !P.raster) return;
+  const R = P.raster;
+  const cx = Math.floor((mercX(e.latlng.lng) - R.xMin) / R.pxm);
+  const cy = Math.floor((R.yMax - mercY(e.latlng.lat)) / R.pxm);
+  const mpp = 156543.03392804097 / Math.pow(2, map.getZoom());
+  const rad = Math.min(60, Math.ceil(14 * mpp / R.pxm));    // 손가락 끝 반경(약 14px) 안에서 가장 가까운 격자
+  for (let r = 0; r <= rad; r++) {
+    for (let dy = -r; dy <= r; dy++) {
+      const yy = cy + dy;
+      if (yy < 0 || yy >= R.H) continue;
+      const step = (dy === -r || dy === r) ? 1 : (2 * r || 1);
+      for (let dx = -r; dx <= r; dx += step) {
+        const xx = cx + dx;
+        if (xx < 0 || xx >= R.W) continue;
+        const id = R.idx[yy * R.W + xx];
+        if (id && P.vis[id - 1]) { selectCell(id - 1); return; }
+      }
+    }
+  }
+}
 
 // 범례 슬라이더 드래그 이벤트가 지도로 전파되지 않도록 차단
 initSliderDragFix();
 
 // 경계 그리기 클릭
 map.on('click', function(e) {
-  if (!boundaryDrawing) return;
+  if (!boundaryDrawing) { onMapSelect(e); return; }
   const { lat, lng } = e.latlng;
 
   // 3점 이상이고 첫 점 근처 클릭 시 완성
@@ -1009,12 +1351,11 @@ function drawChart(canvasId, dates, ts, vel) {
   const existing = canvasId==='myChart' ? chartD : chartM;
   if (existing) existing.destroy();
   // 추세선 계산
-  const slope = calcVelocity(ts, dates) / 12;
+  const slope = calcVelocity(ts, dates);          // mm/yr
   const t0idx = ts.findIndex(v => v != null);
-  const parseM = d => { const p = d.split('.'); return parseInt(p[0])*12+parseInt(p[1]); };
-  const m0 = t0idx >= 0 ? parseM(dates[t0idx]) : 0;
+  const y0 = t0idx >= 0 ? dateToYears(dates[t0idx]) : 0;
   const trend = ts.map((_, i) => {
-    const x = parseM(dates[i]) - m0;
+    const x = dateToYears(dates[i]) - y0;
     return t0idx >= 0 ? parseFloat(((ts[t0idx]??0) + slope * x).toFixed(1)) : null;
   });
   const col = velColor(vel);
@@ -1057,7 +1398,9 @@ function exportCsv() {
 
 function showCell(cell, allDates) {
   const { dates, ts } = sliceByPeriod(cell, allDates);
-  const v = currentPeriod ? parseFloat(calcVelocity(ts, dates).toFixed(1)) : cell.v;
+  const vAbs = currentPeriod ? parseFloat(calcVelocity(ts, dates).toFixed(1)) : cell.v;
+  let v = vAbs;
+  if (REL_MODE && P && cell.idx != null) { ensureVel(); v = Math.round(P.vel[cell.idx] * 10) / 10; }
   const label = velLabel(v);
   const color = velColor(v);
   const si = currentPeriod ? currentPeriod.si : 0;
@@ -1069,7 +1412,8 @@ function showCell(cell, allDates) {
     document.getElementById('panel-title').textContent = `${label} 지점 상세`;
     document.getElementById('panel-info').innerHTML = `
       <div class="info-row"><span>분석 기간</span><span>${pStr}</span></div>
-      <div class="info-row"><span>침하속도</span><span style="color:${color}">${v} mm/yr</span></div>
+      <div class="info-row"><span>${REL_MODE ? '주변 대비' : '침하속도'}</span><span style="color:${color}">${v} mm/yr</span></div>
+      ${REL_MODE ? `<div class="info-row"><span>기준점 대비</span><span>${vAbs} mm/yr</span></div>` : ''}
       <div class="info-row"><span>등급</span><span style="color:${color}">${label}</span></div>
       <div class="info-row"><span>누적변위</span><span>${((ts[ts.length-1] ?? 0) - (ts[0] ?? 0)).toFixed(1)} mm</span></div>
       <div class="info-row"><span>위도</span><span>${cell.lat}</span></div>
@@ -1097,7 +1441,8 @@ function onSensChange(val) {
   SENS_SCALE = SENS_STEPS[idx];
   document.getElementById('sens-label').textContent = SENS_LABELS[idx];
   updateLegendThresholds();
-  renderVisible();
+  renderGrid();
+  if (selectedCell) showCell(selectedCell, currentData.dates);
 }
 function updateLegendThresholds() {
   const [t1, t2, t3] = getSensThresholds();
@@ -1133,12 +1478,12 @@ function onTcChange(val) {
   const lv = TC_LEVELS[parseInt(val) - 1];
   MIN_TC_WEB = lv.val;
   document.getElementById('tc-label').textContent = lv.label;
-  renderVisible();
+  renderGrid();
 }
 
 // ── 슬라이더 드래그 시 지도 이동 방지 ────────────────────
 function initSliderDragFix() {
-  ['sens-slider', 'tc-slider'].forEach(id => {
+  ['sens-slider', 'tc-slider', 'op-slider'].forEach(id => {
     const el = document.getElementById(id);
     if (!el) return;
     ['mousedown','touchstart','pointerdown'].forEach(ev =>
@@ -1176,7 +1521,7 @@ function buildTabs() {
   AIRPORTS.forEach((ap, idx) => {
     const btn = document.createElement('button');
     btn.className = 'ap-btn' + (idx===2 ? ' active' : '');
-    const hasData = window.KAC_DATA && window.KAC_DATA[ap.code];
+    const hasData = DATA_AIRPORTS.includes(ap.code);
     btn.textContent = ap.name;
     btn.style.opacity = hasData ? '1' : '0.55';
     btn.title = hasData ? '실측 데이터 있음' : '데이터 준비 중';
@@ -1204,10 +1549,33 @@ function switchAirport(ap, btn) {
   updateBoundaryUI();
   loadBoundary(ap.code);
 
-  const apData = window.KAC_DATA && window.KAC_DATA[ap.code];
+  clearSelectionMarker();
+  startAirport(ap);
+}
 
+// 공항 데이터는 탭을 눌렀을 때 처음 한 번만 내려받음 (첫 화면 속도 개선)
+function loadAirportData(code) {
+  if (window.KAC_DATA[code]) return Promise.resolve(window.KAC_DATA[code]);
+  return loadScriptOnce('data_' + code + '.js').then(() => window.KAC_DATA[code]);
+}
+function setLoading(msg) {
+  const el = document.getElementById('loading');
+  if (!el) return;
+  el.textContent = msg || '';
+  el.style.display = msg ? 'block' : 'none';
+}
+
+async function startAirport(ap) {
+  const token = ++loadToken;
+  let apData = null;
+  if (DATA_AIRPORTS.includes(ap.code)) {
+    setLoading(ap.name + ' 데이터 불러오는 중…');
+    try { apData = await loadAirportData(ap.code); }
+    catch (err) { console.error(err); apData = null; }
+    if (token !== loadToken) return;       // 그 사이 다른 탭을 눌렀으면 중단
+    setLoading('');
+  }
   if (apData) {
-    // 해상도에 따라 초기 줌 결정: 80m→줌13(4px/격자), 500m 이상→줌11
     const initZoom = (apData.cell_m || 80) <= 100 ? 13 : 11;
     map.setView([ap.lat, ap.lon], initZoom);
     loadData(apData);
@@ -1223,32 +1591,30 @@ function loadData(data) {
   currentData   = data;
   currentPeriod = null;
   selectedCell  = null;
+  clearSelectionMarker();
   MIN_TC_WEB    = 0;
   document.getElementById('tc-slider').value = 1;
   document.getElementById('tc-label').textContent = '전체 표시';
   initTcLevels(data);
   buildSlider(data.dates);
+  P = prepareData(data);
   // 초기 5년 구간 적용
   const isAll = (siIdx === 0 && eiIdx === sliderDates.length - 1);
   currentPeriod = isAll ? null : { si: siIdx, ei: eiIdx };
-  renderGrid(data);
+  doRender();
 }
 
 // ── 초기 실행 ──────────────────────────────────────────────
+['legend','grid-btn','loading'].forEach(id => {
+  const el = document.getElementById(id);
+  if (el) { L.DomEvent.disableClickPropagation(el); L.DomEvent.disableScrollPropagation(el); }
+});
+if (window.innerWidth <= 700) toggleLegend();   // 모바일은 설정 패널을 접은 채로 시작
+updateModeUI();
 buildTabs();
 const initAp = AIRPORTS[2]; // 김해공항
 currentAirport = initAp;
-
-const initData = window.KAC_DATA && window.KAC_DATA[initAp.code];
-if (initData) {
-  const initZoom = (initData.cell_m || 80) <= 100 ? 13 : 11;
-  map.setView([initAp.lat, initAp.lon], initZoom);
-  loadData(initData);
-  document.getElementById('demo-banner').style.display = 'none';
-} else {
-  map.setView([initAp.lat, initAp.lon], 13);
-  loadData(makeDummy(initAp.lat, initAp.lon));
-}
+startAirport(initAp);
 </script>
 
 </body>
