@@ -25,3 +25,6 @@ data_PUS_v3.js
 index_backup_*.html
 *.h5
 *.img
+data_PUS.js
+git_audit/
+next_steps/
