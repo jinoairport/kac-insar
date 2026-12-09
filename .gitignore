@@ -15,3 +15,13 @@ __pycache__/
 
 # 로그
 auto_update.log
+
+highres/
+mintpy_refcheck/
+scratch/
+logs/
+*_old.js
+data_PUS_v3.js
+index_backup_*.html
+*.h5
+*.img
