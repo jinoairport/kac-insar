@@ -924,8 +924,9 @@ let useSat = true;                 // 기본은 위성영상 (버튼으로 일�
 satLayer.addTo(map);
 
 // 격자 이미지 전용 pane: 지도 타일 위, 경계선·GPS 표시 아래
-map.createPane('nodataPane'); map.getPane('nodataPane').style.zIndex = 299; map.getPane('nodataPane').style.pointerEvents = 'none';
-map.createPane('gridPane');
+const ROT_PANE = map._rotatePane || undefined;    // 회전 플러그인이 있으면 격자 층도 지도와 함께 돌도록 같은 층 안에 만듦
+map.createPane('nodataPane', ROT_PANE); map.getPane('nodataPane').style.zIndex = 299; map.getPane('nodataPane').style.pointerEvents = 'none';
+map.createPane('gridPane', ROT_PANE);
 map.getPane('gridPane').style.zIndex = 300;
 map.getPane('gridPane').style.pointerEvents = 'none';
 
