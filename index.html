@@ -191,6 +191,18 @@
   #legend .leg-row { display: flex; align-items: center; gap: 6px; }
   #legend .leg-box { width: 14px; height: 14px; border-radius: 2px; flex-shrink: 0; }
   #legend-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; cursor: pointer; font-weight: 700; color: #fff; margin-bottom: 4px; }
+  #info-btn { width: 18px; height: 18px; border-radius: 50%; border: 1px solid #4fc3f7; background: transparent; color: #4fc3f7; font: 700 11px/1 Georgia, serif; cursor: pointer; padding: 0; margin-left: 6px; flex: none; }
+  #info-btn:hover { background: rgba(79,195,247,0.18); }
+  #legend-title { display: flex; align-items: center; }
+  #info-panel { display: none; position: absolute; top: 56px; left: 50%; transform: translateX(-50%); z-index: 1300; width: min(460px, calc(100vw - 32px)); max-height: calc(100% - 80px); overflow-y: auto; background: #1a2636; border: 1px solid #2a3a50; border-radius: 8px; box-shadow: 0 8px 28px rgba(0,0,0,0.55); padding: 14px 16px 12px; color: #cfdbe6; font-size: 12.5px; line-height: 1.6; }
+  #info-panel.open { display: block; }
+  #info-panel h3 { margin: 0 0 8px; font-size: 14px; color: #fff; display: flex; justify-content: space-between; align-items: center; }
+  #info-panel h4 { margin: 12px 0 3px; font-size: 12px; color: #4fc3f7; }
+  #info-panel p { margin: 0; }
+  #info-panel ul { margin: 0; padding-left: 18px; }
+  #info-panel li { margin: 2px 0; }
+  #info-close { background: none; border: none; color: #7a9bb5; font-size: 18px; cursor: pointer; line-height: 1; padding: 0 2px; }
+  #info-contact { margin-top: 12px; padding-top: 8px; border-top: 1px solid #2a3a50; color: #7a9bb5; font-size: 11.5px; }
   #legend-caret { font-size: 10px; color: #4fc3f7; font-weight: 700; white-space: nowrap; }
   #legend.collapsed #legend-more { display: none; }
   #preset-row { display:flex; align-items:center; gap:6px; margin-top:6px; flex-wrap:wrap; }
@@ -305,9 +317,28 @@
     </div>
     <button id="grid-btn" onclick="toggleGridVisible()">격자 끄기</button>
     <div id="loading"></div>
+    <div id="info-panel" role="dialog" aria-label="지도 설명" onclick="event.stopPropagation()">
+      <h3><span>지도 설명</span><button id="info-close" type="button" aria-label="닫기" onclick="toggleInfo(event)">×</button></h3>
+      <h4>지도가 보여주는 것</h4>
+      <p>Sentinel-1 레이더 영상으로 계산한 지표면 연간 변위 속도(mm/yr)이며, 20m 격자 단위입니다. 모든 값은 기준점(청사 A·B) 대비 상대값이고 절대 침하량이 아닙니다.</p>
+      <h4>읽는 법</h4>
+      <ul>
+        <li>등급(안정·주의·경계·위험)은 속도 크기에 따른 참고용 구분이며, 시설 안전 판정이 아닙니다.</li>
+        <li>신뢰도가 낮은 격자는 값이 불안정하거나 표시되지 않습니다.</li>
+      </ul>
+      <h4>한계와 검증 상태</h4>
+      <ul>
+        <li>대기 영향과 처리 방식에 따라 연 수 mm 수준의 불확실성이 있으며, 기준점 선택에 따라 전체 값이 연 1mm 안팎 이동합니다.</li>
+        <li>지상 측량(GNSS·수준)과의 직접 대조는 수행하지 않았습니다. 분석 지역 안에는 국토지리정보원 상시관측소가 없고, 가장 가까운 관측소(김해대감)는 격자 가장자리에서 약 4.6km 밖에 있어 연 1~2mm 수준의 비교가 성립하지 않습니다.</li>
+        <li>독립 검증: 반대 방향 궤도(하행) 영상과의 교차 비교를 진행 예정입니다.</li>
+      </ul>
+      <h4>데이터</h4>
+      <p>Copernicus Sentinel-1(ESA), ASF HyP3 처리, MintPy 분석. 상승 궤도 54, 마지막 관측 <span id="info-last">—</span>(<span id="info-n">—</span>개 날짜). 처리 기준: <span id="info-proc">—</span>.</p>
+      <div id="info-contact">문의: 김해공항 시설단 토목부</div>
+    </div>
     <div id="legend">
       <div id="legend-head" onclick="toggleLegend()">
-        <span>연간 침하량 (mm/yr)</span><span id="legend-caret">설정 ▾</span>
+        <span id="legend-title">연간 침하량 (mm/yr)<button id="info-btn" type="button" aria-label="지도 설명" onclick="toggleInfo(event)">i</button></span><span id="legend-caret">설정 ▾</span>
       </div>
       <div id="mode-row">
         <button id="mode-abs" onclick="setMode(false)">기준점 대비</button>
@@ -1341,7 +1372,7 @@ function doRender() {
   document.getElementById('total-cnt').textContent  = airportOnly
     ? `공항구역 ${total.toLocaleString()} / 전체 ${n.toLocaleString()}개 격자`
     : `총 ${n.toLocaleString()}개 격자`;
-  document.getElementById('updated').textContent = `갱신: ${currentData.generated}`;
+  updateInfoText();
 
   R.ctx.putImageData(R.img, 0, 0);
   R.canvas.toBlob(blob => {
@@ -1447,6 +1478,29 @@ function toggleGridVisible() {
   btn.className = GRID_VISIBLE ? '' : 'off';
   applyGridOpacity();
 }
+function updateInfoText() {
+  const d = currentData || {};
+  const dates = d.dates || [];
+  const last = dates.length ? String(dates[dates.length - 1]) : '';
+  const gen = String(d.generated || '');
+  const m = gen.match(/^(\d{4}-\d{2}-\d{2})\s*(.*)$/);
+  const upd = m ? m[1] : '';
+  const proc = m ? m[2] : gen;
+  const el = document.getElementById('updated');
+  el.textContent = (last && upd) ? `마지막 관측 ${last} · 갱신 ${upd}` : (last ? `마지막 관측 ${last}` : (gen ? `갱신: ${gen}` : '갱신: —'));
+  document.getElementById('info-last').textContent = last || '—';
+  document.getElementById('info-n').textContent = dates.length ? dates.length : '—';
+  document.getElementById('info-proc').textContent = proc || '—';
+}
+function toggleInfo(e) {
+  if (e) e.stopPropagation();
+  document.getElementById('info-panel').classList.toggle('open');
+}
+document.addEventListener('click', e => {
+  const p = document.getElementById('info-panel');
+  if (p.classList.contains('open') && !p.contains(e.target) && e.target.id !== 'info-btn') p.classList.remove('open');
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') document.getElementById('info-panel').classList.remove('open'); });
 function toggleLegend() {
   const lg = document.getElementById('legend');
   lg.classList.toggle('collapsed');
@@ -1943,7 +1997,7 @@ function loadData(data) {
 }
 
 // ── 초기 실행 ──────────────────────────────────────────────
-['legend','grid-btn','loading'].forEach(id => {
+['legend','grid-btn','loading','info-panel'].forEach(id => {
   const el = document.getElementById(id);
   if (el) { L.DomEvent.disableClickPropagation(el); L.DomEvent.disableScrollPropagation(el); }
 });
