@@ -1540,12 +1540,13 @@ function toggleNorth(e) {
   el.addEventListener('mousedown', e => {
     if (e.button !== 1) return;
     e.preventDefault();                                   // 휠 클릭 자동 스크롤 방지
+    e.stopPropagation();                                  // 지도 이동(드래그) 쪽으로 전달하지 않음 → 회전만 됨
     const now = Date.now();
     if (now - lastMid < 350) { toggleNorth(); drag = null; lastMid = 0; return; }
     lastMid = now;
     drag = { x: e.clientX, b: map.getBearing() };
     el.style.cursor = 'grabbing';
-  });
+  }, true);                                               // 캡처 단계: Leaflet 의 이동 처리보다 먼저 받음
   window.addEventListener('mousemove', e => {
     if (!drag) return;
     map.setBearing(drag.b + (e.clientX - drag.x) * 0.4);
