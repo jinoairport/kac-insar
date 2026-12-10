@@ -154,12 +154,12 @@
     display: none; white-space: nowrap; max-width: 200px; white-space: normal;
   }
   #boundary-actions {
-    position: absolute; top: 154px; left: 10px; z-index: 1000;
-    display: none; gap: 6px; flex-direction: column;
+    position: absolute; top: 154px; right: 152px; z-index: 1000;
+    display: none; gap: 6px; flex-direction: row;
   }
   #boundary-actions button {
-    background: #1a2636; color: #e0e0e0; border: 1px solid #2a3a50;
-    padding: 5px 10px; border-radius: 4px; font-size: 11px; cursor: pointer;
+    background: #1a2636; color: #e0e0e0; border: 1px solid #2a3a50; white-space: nowrap;
+    padding: 6px 10px; border-radius: 4px; font-size: 11px; cursor: pointer;
   }
   #boundary-actions #ba-clear  { border-color: #f44336; color: #f44336; }
   #boundary-actions #ba-export { border-color: #4caf50; color: #4caf50; }
@@ -423,6 +423,7 @@ let boundaryMarkers = [];
 let boundaryPolyline = null;
 let boundaryPolygon  = null;
 let boundaryActive   = false; // 경계 필터 적용 중
+let boundaryBackup   = null;  // 다시 그리다 취소할 때 되돌릴 이전 경계
 
 function toggleBoundaryMode(e) {
   if (e) { e.stopPropagation(); e.preventDefault(); }
@@ -435,6 +436,7 @@ function toggleBoundaryMode(e) {
 
 function startBoundaryDraw() {
   boundaryDrawing = true;
+  boundaryBackup  = (boundaryActive && boundaryPoints.length >= 3) ? boundaryPoints.slice() : null;
   boundaryPoints  = [];
   boundaryMarkers.forEach(m => map.removeLayer(m));
   boundaryMarkers = [];
@@ -451,7 +453,8 @@ function startBoundaryDraw() {
 
 function cancelBoundaryDraw() {
   boundaryDrawing = false;
-  boundaryPoints  = [];
+  boundaryPoints  = boundaryBackup ? boundaryBackup : [];   // 이전 경계가 있으면 그대로 되돌림
+  boundaryBackup  = null;
   boundaryMarkers.forEach(m => map.removeLayer(m));
   boundaryMarkers = [];
   if (boundaryPolyline) { map.removeLayer(boundaryPolyline); boundaryPolyline = null; }
@@ -461,6 +464,7 @@ function cancelBoundaryDraw() {
 
 function finishBoundaryDraw() {
   boundaryDrawing = false;
+  boundaryBackup  = null;
   boundaryMarkers.forEach(m => map.removeLayer(m));
   boundaryMarkers = [];
   if (boundaryPolyline) { map.removeLayer(boundaryPolyline); boundaryPolyline = null; }
@@ -482,6 +486,7 @@ function clearBoundary(e) {
   if (e) { e.stopPropagation(); e.preventDefault(); }
   if (boundaryPolygon) { map.removeLayer(boundaryPolygon); boundaryPolygon = null; }
   boundaryPoints = [];
+  boundaryBackup = null;
   boundaryActive = false;
   localStorage.removeItem('kac_boundary_' + (currentAirport?.code || ''));
   updateBoundaryUI();
@@ -539,9 +544,11 @@ function pointInPolygon(lat, lon, polygon) {
 
 function exportBoundary(e) {
   if (e) { e.stopPropagation(); e.preventDefault(); }
-  if (!boundaryPoints.length) return;
+  let pts = boundaryPoints;
+  if (pts.length < 3 && boundaryPolygon) pts = boundaryPolygon.getLatLngs()[0].map(ll => [ll.lat, ll.lng]);
+  if (pts.length < 3) { alert('내보낼 경계가 없습니다. 경계를 먼저 그려 주세요.'); return; }
   const code = currentAirport?.code || 'AIRPORT';
-  const coords = [...boundaryPoints, boundaryPoints[0]].map(([lat, lng]) => [
+  const coords = [...pts, pts[0]].map(([lat, lng]) => [
     parseFloat(lng.toFixed(6)), parseFloat(lat.toFixed(6))
   ]);
   const gj = JSON.stringify({
@@ -1284,9 +1291,10 @@ function doRender() {
   const counts = [0, 0, 0, 0];
   let total = 0;
   const px0 = R.px0, py0 = R.py0, w = R.w, W = R.W;
+  const cls = P.cls || (P.cls = new Uint8Array(n));     // 칠할 등급(255 = 안 칠함)
 
   for (let i = 0; i < n; i++) {
-    vis[i] = 0;
+    vis[i] = 0; cls[i] = 255;
     // 공항 구역·경계 안에 있는 격자만 통계에 포함 (신뢰도 필터와 무관)
     if (zone && (Math.abs(lat[i] - zone.lat) > zone.buf || Math.abs(lon[i] - zone.lon) > zone.buf)) continue;
     if (poly && (lat[i] < bb[0] || lat[i] > bb[1] || lon[i] < bb[2] || lon[i] > bb[3] ||
@@ -1297,9 +1305,16 @@ function doRender() {
     if (tc[i] < MIN_TC_WEB) continue;          // 신호 신뢰도 필터: 그리지 않고 선택도 안 됨
     vis[i] = 1;
     if (c === 0 && !SHOW_SAFE) continue;       // 안정 구간은 기본적으로 칠하지 않음 (배경이 보이도록)
-    const col = CLASS_PACKED[c];
-    let o = py0[i] * W + px0[i];
-    for (let r = 0; r < w; r++) { for (let q = 0; q < w; q++) buf[o + q] = col; o += W; }
+    cls[i] = c;
+  }
+  // 칸마다 1px 겹쳐 그리므로, 겹친 가장자리는 항상 더 심한 등급이 위에 오도록 안정→위험 순서로 그림
+  for (let k = 0; k < 4; k++) {
+    const col = CLASS_PACKED[k];
+    for (let i = 0; i < n; i++) {
+      if (cls[i] !== k) continue;
+      let o = py0[i] * W + px0[i];
+      for (let r = 0; r < w; r++) { for (let q = 0; q < w; q++) buf[o + q] = col; o += W; }
+    }
   }
 
   document.getElementById('cnt-safe').textContent   = counts[0].toLocaleString();
@@ -1714,7 +1729,7 @@ function switchAirport(ap, btn) {
 
   // 경계 초기화 후 해당 공항 경계 불러오기
   if (boundaryPolygon) { map.removeLayer(boundaryPolygon); boundaryPolygon = null; }
-  boundaryPoints = []; boundaryActive = false; boundaryDrawing = false;
+  boundaryPoints = []; boundaryBackup = null; boundaryActive = false; boundaryDrawing = false;
   updateBoundaryUI();
   loadBoundary(ap.code);
 
@@ -1875,6 +1890,7 @@ updateModeUI();
 buildTabs();
 const initAp = AIRPORTS[2]; // 김해공항
 currentAirport = initAp;
+loadBoundary(initAp.code);      // 저장해 둔 경계가 있으면 처음부터 적용
 startAirport(initAp);
 </script>
 
