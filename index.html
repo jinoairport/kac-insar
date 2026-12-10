@@ -1966,7 +1966,7 @@ async function startAirport(ap) {
     setLoading('');
   }
   if (apData) {
-    const initZoom = (apData.cell_m || 80) <= 100 ? 13 : 11;
+    const initZoom = (apData.cell_m || 80) <= 100 ? 15 : 12;   // 휠 한 칸(=2단계) 확대한 상태가 기본
     map.setView([ap.lat, ap.lon], initZoom);
     setBearingSafe(DEFAULT_BEARING[ap.code] || 0);      // 공항별 기본 방향 (김해: 활주로 가로)
     loadData(apData);
