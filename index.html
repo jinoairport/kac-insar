@@ -6,6 +6,7 @@
 <title>한국공항공사 지반침하 모니터링</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet-rotate@0.2.8/dist/leaflet-rotate.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <!-- html2canvas는 '화면저장' 버튼을 처음 누를 때만 불러옵니다 (초기 로딩 단축) -->
 <style>
@@ -136,6 +137,13 @@
   #gps-btn:hover { background: #243446; border-color: #4fc3f7; color: #4fc3f7; }
   #gps-btn.active { background: #0d2a3a; border-color: #4fc3f7; color: #4fc3f7; }
   #gps-btn.error  { border-color: #f44336; color: #f44336; }
+  #compass-btn {
+    position: absolute; top: 84px; left: 10px; z-index: 1000;
+    width: 44px; height: 44px; padding: 0; border-radius: 50%; cursor: pointer;
+    background: rgba(26,38,54,0.92); border: 1px solid #4fc3f7;
+  }
+  #compass-btn:hover { background: #243446; }
+  #compass-btn svg { width: 100%; height: 100%; display: block; transition: transform 0.15s linear; }
 
   #boundary-btn {
     position: absolute; top: 154px; right: 10px; z-index: 1000;
@@ -178,7 +186,7 @@
     position: absolute; bottom: 24px; left: 10px; z-index: 1000;
     background: rgba(26,38,54,0.92); padding: 10px 12px; border-radius: 6px;
     font-size: 11px; line-height: 1.8; border: 1px solid #2a3a50;
-    max-height: calc(100% - 110px); overflow-y: auto;
+    max-height: calc(100% - 160px); overflow-y: auto;
   }
   #legend .leg-row { display: flex; align-items: center; gap: 6px; }
   #legend .leg-box { width: 14px; height: 14px; border-radius: 2px; flex-shrink: 0; }
@@ -274,13 +282,21 @@
 
 <div id="main">
   <div id="map">
-    <button id="layer-btn" onclick="toggleLayer()">위성영상</button>
+    <button id="layer-btn" onclick="toggleLayer()">일반지도</button>
     <button id="download-btn" onclick="downloadMap()">화면저장</button>
     <label id="airport-filter-label">
       <input type="checkbox" id="airport-only" onchange="onFilterChange()">
       공항 구역만
     </label>
     <button id="gps-btn" onclick="toggleGps()">📍 내 위치</button>
+    <button id="compass-btn" onclick="toggleNorth(event)" title="방위 표시 (빨간 화살표 = 북쪽). 클릭: 북쪽이 위 ↔ 기본 방향">
+      <svg id="compass-svg" viewBox="0 0 44 44" aria-hidden="true">
+        <polygon points="22,6 28,22 16,22" fill="#ff5252"/>
+        <polygon points="22,38 28,22 16,22" fill="#cfd8dc"/>
+        <circle cx="22" cy="22" r="2.2" fill="#1a2636" stroke="#fff" stroke-width="0.8"/>
+        <text x="22" y="5.2" text-anchor="middle" font-size="7" font-weight="700" fill="#ff8a80" font-family="sans-serif">N</text>
+      </svg>
+    </button>
     <button id="boundary-btn" onclick="toggleBoundaryMode(event)">✏️ 경계 설정</button>
     <div id="boundary-tip"></div>
     <div id="boundary-actions">
@@ -901,11 +917,11 @@ function initDrag() {
 }
 
 // ── 지도 초기화 ────────────────────────────────────────────
-const map = L.map('map', {zoomControl: true});
+const map = L.map('map', {zoomControl: true, rotate: true, bearing: 0, touchRotate: false, shiftKeyRotate: false, rotateControl: false});
 const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution:'© OpenStreetMap'});
 const satLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {attribution:'© Esri'});
-let useSat = false;
-osmLayer.addTo(map);
+let useSat = true;                 // 기본은 위성영상 (버튼으로 일반지도 전환)
+satLayer.addTo(map);
 
 // 격자 이미지 전용 pane: 지도 타일 위, 경계선·GPS 표시 아래
 map.createPane('nodataPane'); map.getPane('nodataPane').style.zIndex = 299; map.getPane('nodataPane').style.pointerEvents = 'none';
@@ -1498,6 +1514,48 @@ function onMapSelect(e) {
 // 범례 슬라이더 드래그 이벤트가 지도로 전파되지 않도록 차단
 initSliderDragFix();
 
+// ── 지도 회전: 마우스 휠(가운데) 버튼을 누른 채 좌우로 끌기 ─────────────
+// 오른쪽으로 끌면 지도가 시계 방향, 왼쪽은 반시계 방향으로 돌아갑니다.
+// 휠 버튼을 두 번 빠르게 누르거나 왼쪽 위 방위 표시를 누르면 '북쪽이 위' ↔ '기본 방향'으로 바뀝니다.
+// 기본 방향: 김해공항은 활주로(18R/36L, 진방위 173.95°)가 가로로 놓이도록(청사가 아래쪽, 활주로 북단이 오른쪽) 시계 방향 96.05° 돌려서 시작
+const DEFAULT_BEARING = { PUS: 96.05 };   // leaflet-rotate 의 bearing 은 지도를 시계 방향으로 돌리는 각도
+const HAS_ROTATE = typeof map.setBearing === 'function';   // 회전 플러그인을 못 불러오면(차단 등) 회전 기능만 꺼짐
+function setBearingSafe(b) { if (HAS_ROTATE) map.setBearing(b); }
+function getBearingSafe() { return HAS_ROTATE ? map.getBearing() : 0; }
+function defaultBearing() { return DEFAULT_BEARING[currentAirport && currentAirport.code] || 0; }
+function normDeg(b) { b = ((b % 360) + 360) % 360; return b > 180 ? b - 360 : b; }
+function toggleNorth(e) {
+  if (e) { e.stopPropagation(); e.preventDefault(); }
+  setBearingSafe(Math.abs(normDeg(getBearingSafe())) > 0.5 ? 0 : defaultBearing());
+}
+(function setupRotateDrag() {
+  const el = map.getContainer();
+  const svg = document.getElementById('compass-svg');
+  L.DomEvent.disableClickPropagation(document.getElementById('compass-btn'));
+  let drag = null, lastMid = 0;
+  function updateCompass() { svg.style.transform = 'rotate(' + getBearingSafe() + 'deg)'; }
+  if (!HAS_ROTATE) { document.getElementById('compass-btn').style.display = 'none'; return; }
+  map.on('rotate', updateCompass);
+  updateCompass();
+  el.addEventListener('mousedown', e => {
+    if (e.button !== 1) return;
+    e.preventDefault();                                   // 휠 클릭 자동 스크롤 방지
+    const now = Date.now();
+    if (now - lastMid < 350) { toggleNorth(); drag = null; lastMid = 0; return; }
+    lastMid = now;
+    drag = { x: e.clientX, b: map.getBearing() };
+    el.style.cursor = 'grabbing';
+  });
+  window.addEventListener('mousemove', e => {
+    if (!drag) return;
+    map.setBearing(drag.b + (e.clientX - drag.x) * 0.4);
+  });
+  window.addEventListener('mouseup', e => {
+    if (e.button === 1 && drag) { drag = null; el.style.cursor = ''; }
+  });
+  el.addEventListener('auxclick', e => { if (e.button === 1) e.preventDefault(); });
+})();
+
 // 경계 그리기 클릭
 map.on('click', function(e) {
   if (!boundaryDrawing) { onMapSelect(e); return; }
@@ -1854,10 +1912,12 @@ async function startAirport(ap) {
   if (apData) {
     const initZoom = (apData.cell_m || 80) <= 100 ? 13 : 11;
     map.setView([ap.lat, ap.lon], initZoom);
+    setBearingSafe(DEFAULT_BEARING[ap.code] || 0);      // 공항별 기본 방향 (김해: 활주로 가로)
     loadData(apData);
     document.getElementById('demo-banner').style.display = 'none';
   } else {
     map.setView([ap.lat, ap.lon], 13);
+    setBearingSafe(DEFAULT_BEARING[ap.code] || 0);
     loadData(makeDummy(ap.lat, ap.lon));
     document.getElementById('demo-banner').style.display = 'block';
   }
